@@ -15,6 +15,8 @@ class Scene(ABC):
     Scenes are switched via SceneManager.
     """
 
+    opaque = False  # True when draw() covers the entire surface.
+
     def __init__(self, context: AppContext) -> None:
         self.context = context
         self._is_done = False
@@ -68,9 +70,14 @@ class Scene(ABC):
 
     def on_enter(self, data: Mapping[str, Any] | None = None) -> None:
         """Called when scene enters, subclasses may override."""
+        self.on_resume()
+        self._transition_data = self._normalize_transition_data(data)
+
+    def on_resume(self) -> None:
+        """Clear a consumed transition without reconstructing a covered scene."""
         self._is_done = False
         self._next_scene_name = None
-        self._transition_data = self._normalize_transition_data(data)
+        self._transition_data = {}
 
     def on_exit(self) -> None:
         """Called when scene exits, subclasses may override."""

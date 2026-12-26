@@ -70,13 +70,10 @@ class SceneManager:
                 self._stack[-1].on_exit()
                 self._stack.pop()
             if self._stack:
-                self._stack[-1].on_enter({})
+                self._stack[-1].on_resume()
             self._pending_pop = False
 
         elif self._pending_push:
-            if self._stack:
-                # When overlay scene enters, don't exit the underlying scene
-                pass
             scene = self._create_scene(self._pending_push)
             scene.on_enter(self._pending_data)
             self._stack.append(scene)
@@ -105,6 +102,9 @@ class SceneManager:
 
     def draw(self) -> None:
         """Draw scene stack (from bottom to top)."""
+        if self._stack and self._stack[-1].opaque:
+            self._stack[-1].draw(self._screen)
+            return
         # Clear screen to prevent remnants from previous scenes or frames
         self._screen.fill((0, 0, 0))
         

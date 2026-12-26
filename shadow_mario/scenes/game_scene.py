@@ -1,6 +1,8 @@
 """Game scene, handles actual level gameplay."""
 
 import random
+from datetime import datetime
+from pathlib import Path
 from typing import List
 
 import pygame
@@ -13,6 +15,8 @@ from shadow_mario.telemetry import get_telemetry
 from shadow_mario.tutorial import TutorialHint, TutorialManager
 from shadow_mario.transition import FadeTransition
 from .scene import Scene
+
+OUTPUT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class GameScene(Scene):
@@ -58,13 +62,11 @@ class GameScene(Scene):
         # Speed lines effect
         self._speed_lines: list[dict] = []
 
-        # Screenshot notification
-        self._screenshot_notify_timer = 0.0
-        self._notify_text = "Screenshot saved!"
-        self._screenshot_dir = self._ensure_screenshot_dir()
+        self._screenshot_pending = False
+        self._notify_timer = 0.0
+        self._notify_text = ""
 
         # Camera zoom for race mode (level 4)
-        self._zoom_scale = 1.0
         self._min_zoom = 0.35
         self._race_safe_border_x = 90
         self._race_safe_border_y = 70
@@ -72,22 +74,20 @@ class GameScene(Scene):
         self._race_camera_state: dict | None = None
         self._world_surface: pygame.Surface | None = None
 
-    def _ensure_screenshot_dir(self) -> str:
-        """Ensure screenshots directory exists."""
-        import os
-        ss_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "screenshots")
-        os.makedirs(ss_dir, exist_ok=True)
-        return ss_dir
+    def _notify(self, text: str) -> None:
+        self._notify_text = text
+        self._notify_timer = 2.0
 
     def _take_screenshot(self, screen: pygame.Surface) -> None:
-        """Save current screen to screenshots directory."""
-        import os
-        from datetime import datetime
-        filename = f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
-        filepath = os.path.join(self._screenshot_dir, filename)
-        pygame.image.save(screen, filepath)
-        self._notify_text = "Screenshot saved!"
-        self._screenshot_notify_timer = 2.0
+        folder = OUTPUT_ROOT / "screenshots"
+        try:
+            folder.mkdir(exist_ok=True)
+            path = folder / f"screenshot_{datetime.now():%Y%m%d_%H%M%S_%f}.png"
+            pygame.image.save(screen, str(path))
+        except (OSError, pygame.error):
+            self._notify("Could not save screenshot")
+        else:
+            self._notify("Screenshot saved!")
 
     def _build_pause_buttons(self) -> None:
         """Build pause menu buttons."""
@@ -159,6 +159,7 @@ class GameScene(Scene):
         self._level.best_time = self.context.save.get_best_time(level_number)
         self._runner = LevelRunner(self._level, self._level.seed)
         self._clock.reset()
+        self._race_camera_state = None
         self._seen_player_hits = 0
         self._telemetry.level_start(level_number, self._level.seed)
         self._attempt_open = True
@@ -205,13 +206,13 @@ class GameScene(Scene):
         """Write the current attempt's input to replays/ and return the path."""
         if self._runner is None:
             return None
-        import os
-        from datetime import datetime
-        root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-        name = f"level{self._level_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-        path = os.path.join(root, "replays", name)
-        self._runner.replay.save(path)
-        return path
+        name = f"level{self._level_number}_{datetime.now():%Y%m%d_%H%M%S_%f}.json"
+        path = OUTPUT_ROOT / "replays" / name
+        try:
+            self._runner.replay.save(path)
+        except OSError:
+            return None
+        return str(path)
 
     def on_enter(self, data: dict | None = None) -> None:
         super().on_enter(data)
@@ -224,8 +225,8 @@ class GameScene(Scene):
         self._damage_flash = 0.0
         self._transition_pending = None
         self._speed_lines = []
-        self._screenshot_notify_timer = 0.0
-        self._race_camera_state = None
+        self._screenshot_pending = False
+        self._notify_timer = 0.0
         self.context.audio.play_bgm("bgm_level")
 
         # Setup tutorial for level 1
@@ -236,7 +237,6 @@ class GameScene(Scene):
         self._transition.start_fade_in(duration=0.4)
 
     def on_exit(self) -> None:
-        # Leaving for settings rebuilds the level on return, so that ends the attempt too.
         self._close_attempt("quit")
         super().on_exit()
 
@@ -269,15 +269,12 @@ class GameScene(Scene):
 
                 # F9 saves this attempt's input as a replay (playtest review)
                 if event.key == pygame.K_F9:
-                    if self.save_replay():
-                        self._notify_text = "Replay saved!"
-                        self._screenshot_notify_timer = 2.0
+                    self._notify("Replay saved!" if self.save_replay() else "Could not save replay")
                     return
 
                 # F12 screenshot
                 if event.key == pygame.K_F12:
-                    # Need to capture screen after drawing, set flag
-                    self._screenshot_notify_timer = -1  # Special flag: take screenshot next frame
+                    self._screenshot_pending = True
                     return
 
                 if self._paused:
@@ -287,6 +284,7 @@ class GameScene(Scene):
                         self._pause_selected = (self._pause_selected + 1) % len(self._pause_buttons)
                     elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
                         self._activate_pause_button(self._pause_selected)
+                        return
 
             if self._paused and event.type == pygame.MOUSEMOTION:
                 mx, my = event.pos
@@ -299,6 +297,7 @@ class GameScene(Scene):
                 for i, btn in enumerate(self._pause_buttons):
                     if btn["rect"].collidepoint(mx, my):
                         self._activate_pause_button(i)
+                        return
 
     def _activate_pause_button(self, index: int) -> None:
         """Activate pause menu button."""
@@ -311,7 +310,6 @@ class GameScene(Scene):
             self._load_level(self._level_number)
             self._tutorial = TutorialManager()
             self._build_tutorial()
-            self._race_camera_state = None
         elif action == "settings":
             self._switch_to(
                 "settings",
@@ -337,6 +335,7 @@ class GameScene(Scene):
     def update(self, dt: float) -> None:
         # Always update transition
         self._transition.update(dt)
+        self._notify_timer = max(0.0, self._notify_timer - dt)
 
         if self._level is None or self._paused:
             return
@@ -352,19 +351,16 @@ class GameScene(Scene):
             if self._runner.is_finished():
                 break
             self._runner.step(self._next_input(frame))
+
+            # Falling out of the camera decides the race. Check every tick,
+            # even when a slow frame advances two or more ticks at once.
+            if self._level.camera_mode and not self._runner.is_finished():
+                self._race_camera_state = self._compute_race_camera_state()
+                loser = self._check_falling_behind()
+                if loser is not None:
+                    self._level.force_race_winner(2 if loser is self._level.player else 1)
         self._flush_level_events()
         snapshot = self._level.snapshot()
-
-        # Update zoom and check falling behind (race mode only)
-        if self._level_number == 4 and snapshot.has_player2 and not snapshot.is_win and not snapshot.is_loss:
-            self._update_zoom()
-            loser = self._check_falling_behind()
-            if loser:
-                if loser is self._level.player:
-                    self._level.force_race_winner(2)
-                elif loser is self._level.player2:
-                    self._level.force_race_winner(1)
-                snapshot = self._level.snapshot()
 
         # Update tutorial
         self._tutorial.update(dt)
@@ -383,10 +379,6 @@ class GameScene(Scene):
 
         # Update speed lines
         self._update_speed_lines(dt)
-
-        # Update screenshot notification timer
-        if self._screenshot_notify_timer > 0:
-            self._screenshot_notify_timer -= dt
 
         # Check win
         if snapshot.is_win:
@@ -508,14 +500,13 @@ class GameScene(Scene):
         # Transition overlay
         self._transition.draw(screen)
 
-        # Screenshot: if flag is set, save the current frame
-        if self._screenshot_notify_timer < 0:
+        # Capture once after drawing the frame, before drawing the notice.
+        if self._screenshot_pending:
+            self._screenshot_pending = False
             self._take_screenshot(screen)
-            self._screenshot_notify_timer = 2.0
 
-        # Screenshot saved notification
-        if self._screenshot_notify_timer > 0:
-            notify_alpha = int(255 * min(1.0, self._screenshot_notify_timer))
+        if self._notify_timer > 0:
+            notify_alpha = int(255 * min(1.0, self._notify_timer))
             notify_surf = self.config.instruction_font.render(self._notify_text, True, (100, 255, 150))
             notify_rect = notify_surf.get_rect(
                 center=(self.config.window_width // 2, self.config.window_height - 80)
@@ -572,7 +563,6 @@ class GameScene(Scene):
         cam_y = state["cam_y"]
         viewport_w = state["viewport_w"]
         viewport_h = state["viewport_h"]
-        self._zoom_scale = state["zoom"]
         self._race_camera_state = state
 
         # Create/reuse offscreen surface (SRCALPHA required for correct blitting)
@@ -605,12 +595,6 @@ class GameScene(Scene):
         scaled = pygame.transform.scale(self._world_surface,
                                         (self.config.window_width, self.config.window_height))
         screen.blit(scaled, (0, 0))
-
-    def _update_zoom(self) -> None:
-        """Update zoom and cache camera state for race mode."""
-        state = self._compute_race_camera_state()
-        self._race_camera_state = state
-        self._zoom_scale = state["zoom"] if state else 1.0
 
     def _compute_race_camera_state(self):
         if self._level is None or self._level.player is None or self._level.player2 is None:

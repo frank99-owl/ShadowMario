@@ -11,9 +11,11 @@ from pathlib import Path
 import pygame
 import pytest
 
+from shadow_mario.app_context import build_app_context
 from shadow_mario.config import GameConfig
 from shadow_mario.input import InputFrame
 from shadow_mario.level import Level
+from shadow_mario.scenes import GameScene
 from shadow_mario.simulation import FixedStepClock, LevelRunner, Replay, run_replay
 
 REPLAY_DIR = Path(__file__).parent / "replays"
@@ -68,11 +70,28 @@ def _play_at_fps(number: int, fps: int) -> dict:
     return _fingerprint(level, runner.tick)
 
 
-@pytest.mark.parametrize("number", [1, 3])
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
 @pytest.mark.parametrize("fps", [30, 60, 144])
 def test_outcome_does_not_depend_on_frame_rate(number, fps):
     _, expect = _load(number)
     assert _play_at_fps(number, fps) == expect
+
+
+@pytest.mark.parametrize("fps", [24, 30, 60, 144])
+def test_race_camera_eliminates_the_trailing_player_on_the_same_tick(fps):
+    # The level-only fixture runs to the flag. In the playable scene P2
+    # stays at spawn and leaves the camera earlier, on tick 608 at 60 fps.
+    replay, _ = _load(4)
+    scene = GameScene(build_app_context())
+    scene.play_replay(replay)
+    for _ in range(12 * fps):
+        scene.update(1 / fps)
+        if scene._runner.is_finished():
+            break
+    assert scene._level.race_winner == 1
+    assert _fingerprint(scene._level, scene._runner.tick) == {
+        "outcome": "win", "ticks": 608, "score": 17, "health": 75, "hits": 1,
+    }
 
 
 @pytest.mark.parametrize("fps", [24, 30, 60, 75, 144, 240])

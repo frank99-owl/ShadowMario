@@ -63,6 +63,10 @@ async def run_game() -> int:
             next_name = current.get_next_scene_name()
             if next_name == "quit":
                 running = False
+            elif next_name == "settings" and isinstance(current, GameScene):
+                manager.push(next_name, current.get_transition_data())
+            elif next_name == "resume":
+                manager.pop()
             elif next_name:
                 manager.replace(next_name, current.get_transition_data())
 
@@ -71,6 +75,10 @@ async def run_game() -> int:
         pygame.display.flip()
         await asyncio.sleep(0)
 
+    # Closing the window in settings must also close the paused attempt below.
+    while not manager.is_empty():
+        manager.pop()
+        manager.apply_pending()
     pygame.quit()
     return 0
 

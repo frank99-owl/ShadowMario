@@ -4,7 +4,8 @@ from typing import List
 
 import pygame
 
-from shadow_mario.scene_payloads import LevelStartPayload, SettingsRoutePayload
+from shadow_mario.save import default_data
+from shadow_mario.scene_payloads import SettingsRoutePayload
 from shadow_mario.ui_components import Slider
 from .scene import Scene
 
@@ -12,6 +13,7 @@ from .scene import Scene
 class SettingsScene(Scene):
     """Settings interface with working volume controls and reset options."""
 
+    opaque = True
     BUTTON_WIDTH = 260
     BUTTON_HEIGHT = 45
     BUTTON_SPACING = 15
@@ -22,7 +24,6 @@ class SettingsScene(Scene):
         self.audio = self.context.audio
         self.save = self.context.save
         self._selected_index = 0  # 0=master, 1=bgm, 2=sfx, 3=mute, 4=reset, 5=back
-        self._slider_selected = 0  # Which slider is selected for keyboard control
 
         # Sliders
         slider_width = 300
@@ -64,14 +65,11 @@ class SettingsScene(Scene):
             160, 45
         )
 
-        self._overlay = pygame.Surface(
-            (self.config.window_width, self.config.window_height), pygame.SRCALPHA
-        )
-        self._overlay.fill((0, 0, 0, 180))
-
     def on_enter(self, data: dict | None = None) -> None:
         super().on_enter(data)
-        # Refresh slider values from current audio state
+        self._refresh_sliders()
+
+    def _refresh_sliders(self) -> None:
         self._master_slider.value = self.audio.master_volume
         self._bgm_slider.value = self.audio.bgm_volume
         self._sfx_slider.value = self.audio.sfx_volume
@@ -88,10 +86,8 @@ class SettingsScene(Scene):
                     return
                 elif event.key == pygame.K_UP:
                     self._selected_index = max(0, self._selected_index - 1)
-                    self._slider_selected = min(self._selected_index, 2)
                 elif event.key == pygame.K_DOWN:
                     self._selected_index = min(5, self._selected_index + 1)
-                    self._slider_selected = min(self._selected_index, 2)
                 elif event.key == pygame.K_LEFT:
                     if self._selected_index <= 2:
                         # Adjust slider down
@@ -106,11 +102,12 @@ class SettingsScene(Scene):
                         self._apply_audio_settings()
                 elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
                     if self._selected_index == 3:
-                        self.audio.toggle_mute()
+                        self._toggle_mute()
                     elif self._selected_index == 4:
                         self._reset_all()
                     elif self._selected_index == 5:
                         self._go_back()
+                        return
 
             # Slider interactions (mouse)
             for slider in self._sliders:
@@ -122,7 +119,7 @@ class SettingsScene(Scene):
                 mx, my = event.pos
 
                 if self._mute_rect.collidepoint(mx, my):
-                    self.audio.toggle_mute()
+                    self._toggle_mute()
                     self._selected_index = 3
 
                 elif self._reset_rect.collidepoint(mx, my):
@@ -131,6 +128,7 @@ class SettingsScene(Scene):
 
                 elif self._back_rect.collidepoint(mx, my):
                     self._go_back()
+                    return
 
     def _apply_audio_settings(self) -> None:
         """Apply slider values to audio manager."""
@@ -140,16 +138,14 @@ class SettingsScene(Scene):
         # Save settings
         self.save.set_audio_settings(self.audio.get_settings())
 
-    def _reset_all(self) -> None:
-        """Reset all settings to defaults."""
-        self.audio.set_master_volume(1.0)
-        self.audio.set_bgm_volume(0.7)
-        self.audio.set_sfx_volume(0.8)
+    def _toggle_mute(self) -> None:
+        self.audio.toggle_mute()
         self.save.set_audio_settings(self.audio.get_settings())
-        # Update sliders
-        self._master_slider.value = 1.0
-        self._bgm_slider.value = 0.7
-        self._sfx_slider.value = 0.8
+
+    def _reset_all(self) -> None:
+        self.audio.load_settings(default_data()["audio_settings"])
+        self.save.set_audio_settings(self.audio.get_settings())
+        self._refresh_sliders()
 
     def _go_back(self) -> None:
         """Return to previous scene."""
@@ -157,7 +153,7 @@ class SettingsScene(Scene):
         if route.return_to == "pause":
             self._switch_to("pause", route.pause_data or {})
         elif route.return_to == "game":
-            self._switch_to("game", LevelStartPayload(level=route.level))
+            self._switch_to("resume")
         else:
             self._switch_to("menu")
 
@@ -165,7 +161,8 @@ class SettingsScene(Scene):
         pass
 
     def draw(self, screen: pygame.Surface) -> None:
-        screen.blit(self._overlay, (0, 0))
+        # Keep the full-screen settings page opaque above a paused game.
+        screen.fill((0, 0, 0))
 
         # Title
         title_surf = self.config.title_font.render("SETTINGS", True, (255, 255, 255))
