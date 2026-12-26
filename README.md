@@ -110,6 +110,7 @@ ShadowMarioPython/
 │   └── entities/              # Game entities
 ├── tools/
 │   ├── build_web.sh           # Browser (pygbag) bundle from a clean copy
+│   ├── web_runtime.py         # Package the runtime pinned in web_runtime.lock
 │   ├── web_smoke.py           # Boot the bundle and the itch.io zip in headless Chromium
 │   ├── make_replays.py        # Regenerate tests/replays/
 │   ├── replay.py              # Watch a saved attempt
@@ -183,7 +184,18 @@ tools/build_web.sh          # build/web/ and build/web.zip, from a clean copy of
 python tools/web_smoke.py   # boots build/web and the itch.io zip in headless Chromium
 ```
 
-The smoke test downloads the browser runtime from the pygame-web CDN.
+The first build downloads CPython, pygame-ce and the loader into
+`build/runtime-cache/`. Each file must match its SHA-256 in
+`tools/web_runtime.lock`. If an upstream file changes, review the source,
+version and license before updating the lock. Keep the Python ABI and pygbag
+template in sync with the loader in `tools/web_runtime.py`.
+
+Serve `build/web/` from a local HTTP server. The separate `web.zip` targets
+itch.io, which detects gzip on `main.data`. Both builds load their runtime
+from the game's own directory. The smoke test blocks external requests,
+checks for redundant downloads, reloads a temporary save and verifies
+music, mute and unmute in a disposable browser.
+
 CI runs both on every push and keeps `web.zip` as an artifact. Publishing to
 itch.io is the manual `Deploy web build to itch.io` workflow.
 

@@ -5,22 +5,15 @@
 Two checks, each must reach the game's menu:
 
 - `build/web` as built (the page unpacks `shadowmario.tar.gz`), and
-- `build/web.zip`, the file pushed to itch.io. pygbag's page only reads the
-  `.apk` inside it when served from an `*.itch.zone` host and otherwise asks
-  for a `.tar.gz` the zip does not contain, so the zip is unpacked to a temp
-  folder with that host check forced on. This boots the exact archive
-  visitors get, along the code path they get.
+- `build/web.zip`, the upload that unpacks `shadowmario.apk`. Serve its
+  unmodified page locally with itch.io's gzip handling.
 
 The first check also proves the save survives a reload: it changes a setting
 (the game saves on change) and requires the save in localStorage, then plants
 a coin total in that save, reloads, and requires the menu to show it.
 
-Both are served on 127.0.0.1 (pygbag's runtime treats a `localhost` origin as
-its own dev server and looks for packages on port 8000). Each check clicks to
-start, then requires: the 1024x768 game canvas appears, the page title becomes
-the game title, and no Python traceback reaches the in-page terminal, within
---timeout seconds. The Python runtime comes from the pygame-web CDN, so this
-needs network access, as a visitor's browser does.
+Both run on loopback. Block external requests and check that large files
+download once per cold start, with the runtime and game fetched in parallel.
 """
 
 from __future__ import annotations
@@ -36,13 +29,32 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-TERMINAL_JS = """() => [...document.querySelectorAll('.xterm-rows > div')]
-    .map(d => d.textContent).filter(t => t.trim())"""
 SAVE_KEY = "shadowmario/save.json"
+# Observe the game's output inside this disposable tab. No system audio is
+# recorded. An analyser on a side branch leaves the original graph intact.
+METER_JS = """(() => {
+    const meters = [];
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (...args) {
+        const result = connect.apply(this, args);
+        if (args[0] === this.context.destination) {
+            const meter = this.context.createAnalyser();
+            connect.call(this, meter);
+            meters.push(meter);
+        }
+        return result;
+    };
+    window.gameHasAudio = () => meters.some(meter => {
+        const data = new Float32Array(meter.fftSize);
+        meter.getFloatTimeDomainData(data);
+        return data.some(v => Math.abs(v) > 0.0001);
+    });
+})()"""
 # The menu draws "COINS: n" in this yellow, bottom left, only when the save has coins.
 COINS_YELLOW_JS = """() => { const c = document.querySelector('canvas#canvas');
     const g = document.createElement('canvas'); g.width = c.width; g.height = c.height;
@@ -51,11 +63,17 @@ COINS_YELLOW_JS = """() => { const c = document.querySelector('canvas#canvas');
     for (let i = 0; i < d.length; i += 4)
         if (d[i] > 230 && d[i + 1] > 190 && d[i + 1] < 235 && d[i + 2] < 60) n++;
     return n; }"""
-# The line in pygbag's page template that picks the .apk loader on itch.io.
-ITCH_HOST_CHECK = "if platform.window.location.host.find('.itch.zone')>0:"
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        path = Path(self.translate_path(self.path))
+        if path.name == "main.data" and path.is_file():
+            with path.open("rb") as stream:
+                if stream.read(2) == b"\x1f\x8b":
+                    self.send_header("Content-Encoding", "gzip")
+        super().end_headers()
+
     def log_message(self, format, *args):
         pass
 
@@ -68,7 +86,7 @@ def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
 
 
 def unpack_as_itch(archive: Path, target: Path) -> None:
-    """Unpack the itch.io zip and make its page take the itch.io (.apk) branch."""
+    """Verify audio and unpack the same zip served to visitors."""
     with zipfile.ZipFile(archive) as zf:
         # The menu can boot silently when the packer rewrites only the audio
         # paths. Check the actual nested upload before starting a browser.
@@ -81,34 +99,20 @@ def unpack_as_itch(archive: Path, target: Path) -> None:
                 if name not in apk.namelist() or apk.read(name) != source.read_bytes():
                     raise RuntimeError(f"Audio file missing or changed in web build: {name}")
         zf.extractall(target)
-    index = target / "index.html"
-    html = index.read_text(encoding="utf-8")
-    if html.count(ITCH_HOST_CHECK) != 1:
-        raise RuntimeError(
-            "pygbag's page no longer has the itch.io host check this test forces; "
-            "update ITCH_HOST_CHECK after reading the new template"
-        )
-    index.write_text(html.replace(ITCH_HOST_CHECK, "if True:  # web_smoke: itch.io branch"),
-                     encoding="utf-8")
 
 
 def wait_for_menu(page, timeout: float) -> str | None:
     """Return a failure message, or None once the game's menu is up."""
     started = time.monotonic()
-    clicked = False
+    # A fast cached boot can reach the menu before the old 3-second click.
+    # Click above its buttons to allow Web Audio without selecting an item.
+    page.mouse.click(640, 270)
     while time.monotonic() - started < timeout:
-        rows = page.evaluate(TERMINAL_JS)
-        if any("Traceback" in r for r in rows):
-            return "Python traceback in page terminal:\n  " + "\n  ".join(rows[-12:])
         size = page.evaluate("() => { const c = document.querySelector('canvas#canvas');"
                              " return c ? [c.width, c.height] : null; }")
         if size == [1024, 768] and page.title() == "SHADOW MARIO":
             page.wait_for_timeout(1500)  # let the menu render a few frames
             return None
-        if not clicked and time.monotonic() - started > 3:
-            # pygbag waits for a user gesture before starting audio/game.
-            page.mouse.click(640, 400)
-            clicked = True
         page.wait_for_timeout(500)
     return f"game did not reach its menu within {timeout:.0f}s"
 
@@ -118,6 +122,30 @@ def _press(page, key: str) -> None:
     page.wait_for_timeout(80)
     page.keyboard.up(key)
     page.wait_for_timeout(150)
+
+
+def check_audio(page) -> str | None:
+    def signal():
+        for _ in range(15):
+            page.wait_for_timeout(100)
+            if page.evaluate("window.gameHasAudio()"):
+                return True
+        return False
+
+    if not signal():
+        return "no menu music"
+    for key in ("ArrowDown", "ArrowDown", "Enter"):
+        _press(page, key)
+    page.wait_for_timeout(900)
+    for key in ("ArrowDown", "ArrowDown", "ArrowDown", "Enter"):
+        _press(page, key)
+    page.wait_for_timeout(500)
+    if signal():
+        return "mute did not silence music"
+    _press(page, "Enter")
+    if not signal():
+        return "unmute did not restore music"
+    return None
 
 
 def check_save_survives_reload(page, timeout: float) -> str | None:
@@ -155,16 +183,50 @@ def boot(web_dir: Path, timeout: float, screenshot: Path,
     started = time.monotonic()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(args=["--mute-audio"])
             page = browser.new_page(viewport={"width": 1280, "height": 800})
-            page.goto(f"http://127.0.0.1:{port}/", wait_until="load")
+            origin = f"http://127.0.0.1:{port}/"
+            errors = []
+            requests = []
+
+            def local_only(route):
+                url = route.request.url
+                if not url.startswith(origin):
+                    errors.append("unexpected external request: " + str(urlsplit(url).hostname))
+                    route.abort()
+                    return
+                requests.append(urlsplit(url).path)
+                route.continue_()
+
+            def check_console(message):
+                if "Traceback (most recent call last)" in message.text:
+                    errors.append("Python traceback in console")
+
+            page.route("**/*", local_only)
+            if not check_save:
+                page.add_init_script(METER_JS)
+            page.on("console", check_console)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("response", lambda r: errors.append(f"HTTP {r.status}: {urlsplit(r.url).path}")
+                    if r.status >= 400 else None)
+            started_load = time.monotonic()
+            page.goto(origin, wait_until="load", timeout=timeout * 1000)
             failure = wait_for_menu(page, timeout)
-            if failure is None and check_save:
-                failure = check_save_survives_reload(page, timeout)
+            if not failure:
+                print(f"  cold menu including render check: {time.monotonic() - started_load:.1f}s")
+            for suffix in ("main.data", "main.wasm", ".whl", ".tar.gz" if check_save else ".apk"):
+                count = sum(path.endswith(suffix) for path in requests)
+                if count != 1:
+                    errors.append(f"expected one request for {suffix}, saw {count}")
+            if failure is None:
+                failure = check_save_survives_reload(page, timeout) if check_save else check_audio(page)
+            if errors:
+                failure = "; ".join(dict.fromkeys(errors)) + (f"; {failure}" if failure else "")
             page.screenshot(path=str(screenshot))
             browser.close()
     finally:
         server.shutdown()
+        server.server_close()
     return failure, time.monotonic() - started
 
 
@@ -205,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
                 failed = True
                 print(f"FAIL [{name}] after {elapsed:.1f}s: {failure}", file=sys.stderr)
             else:
-                what = "menu reached, save survived a reload" if check_save else "menu reached"
+                what = "menu reached, save survived a reload" if check_save else "menu music, mute and unmute"
                 print(f"ok [{name}]: {what} in {elapsed:.1f}s; screenshot {screenshot}")
     return 1 if failed else 0
 

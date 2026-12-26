@@ -1,0 +1,13 @@
+b068df4d59b06b113cfc3c4d6419bdf699d2c2eeb547c9119e2044c98cdc4a59 0.9.3/cpython312/main.data https://pygame-web.github.io/cdn/0.9.3/cpython312/main.data
+01c4e4dc7145a482ad259d8272ce73d97b58ec2a141bfb57e620347730d159c7 0.9.3/cpython312/main.js https://pygame-web.github.io/cdn/0.9.3/cpython312/main.js
+3cfb882de90feeb367325f0c58731932880c8f424fb5a670b98d035ae862b280 0.9.3/cpython312/main.wasm https://pygame-web.github.io/cdn/0.9.3/cpython312/main.wasm
+b8a0b8168b58ef7c38c17d4705c9cbe1751fa667a0a6d26ed26f0537134735de 0.9.3/cpythonrc.py https://pygame-web.github.io/cdn/0.9.3/cpythonrc.py
+42404ac4680640d3898e8a28cdd4bc79624b5b4a34ebdd2c2aac4088ebd956af 0.9.3/default.tmpl https://pygame-web.github.io/cdn/0.9.3/default.tmpl
+a86cd9ec127aefce1a3ba06a8f91603e3be940cb3173754dae3f218dc90cbce2 0.9.3/favicon.png https://pygame-web.github.io/cdn/0.9.3/favicon.png
+6da43e3e62c3db933421b99681e8ef99ed9b0ce1589ed8a0c69b88443278e019 0.9.3/pythons.js https://pygame-web.github.io/cdn/0.9.3/pythons.js
+4f2caa3020592950565f3649c41e2eeacd001be93da892d60e5a4a43d893a323 cp312/pygame_ce-2.5.7-cp312-cp312-wasm32_bi_emscripten.whl https://pygame-web.github.io/cdn/cp312/pygame_ce-2.5.7-cp312-cp312-wasm32_bi_emscripten.whl
+ec6edacc1b95700c99b8daecb8ce3949e58e96a1da5234c81d8a0071aa537213 index-0.9.3-cp312.json https://pygame-web.github.io/cdn/index-0.9.3-cp312.json
+620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86 licenses/EMSCRIPTEN.txt https://raw.githubusercontent.com/emscripten-core/emscripten/3.1.64/LICENSE
+a190dc9c8043755d90f8b0a75fa66b9e42d4af4c980bf5ddc633f0124db3cee7 licenses/PYGAME.txt https://raw.githubusercontent.com/pygame-community/pygame-ce/2.5.7/docs/LGPL.txt
+3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf licenses/PYTHON.txt https://raw.githubusercontent.com/python/cpython/v3.12.0/LICENSE
+9b9e1764f06701bcf7ce21e942c682d5921ba0900c6fca760321b1c8837a9662 licenses/SDL.txt https://raw.githubusercontent.com/libsdl-org/SDL/release-2.30.0/LICENSE.txt

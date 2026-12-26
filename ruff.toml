@@ -1,3 +1,6 @@
+# The packaged CPython bootstrap uses globals supplied by WebAssembly.
+extend-exclude = ["build/**/cpythonrc.py"]
+
 # Pin the rule set. Ruff 0.17 widened its defaults, so an unpinned `ruff>=`
 # turned a clean tree into 103 lint errors the next time CI installed it.
 [lint]

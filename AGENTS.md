@@ -30,5 +30,6 @@ controls, assets and game rules unless Frank explicitly requests a change.
   Run `mise run check-311` to exercise the other desktop CI target.
 - For web changes, use `mise run web-build` then `mise run web-smoke`.
   Build in a clean copy if current outputs need preserving. The build replaces
-  its staging and web outputs. The smoke test uses the pygame-web CDN.
-- Verify both loaders and save recovery. Keep packaging separate from publishing.
+  its staging and web outputs. Only a cold build downloads the locked runtime.
+- Smoke tests must boot both loaders without external requests. Verify save
+  recovery, music and mute controls. Keep packaging separate from publishing.

@@ -104,6 +104,7 @@ ShadowMarioPython/
 │   └── entities/
 ├── tools/
 │   ├── build_web.sh           # 从干净副本构建浏览器版（pygbag）
+│   ├── web_runtime.py         # 打包 web_runtime.lock 锁定的运行时
 │   ├── web_smoke.py           # 在无头 Chromium 中启动构建产物和 itch.io 的 zip
 │   ├── make_replays.py        # 重新生成 tests/replays/
 │   ├── replay.py              # 重看保存的尝试
@@ -161,7 +162,11 @@ tools/build_web.sh          # 从干净副本构建 build/web/ 与 build/web.zip
 python tools/web_smoke.py   # 在无头 Chromium 中启动 build/web 和发给 itch 的 zip，出现 Python 报错即失败
 ```
 
-冒烟测试需要联网从 pygame-web CDN 下载浏览器运行时。CI 每次推送都会跑这两步并保留 `web.zip`。发布到 itch.io 需手动触发 `Deploy web build to itch.io` 工作流。
+首次构建将 CPython、pygame-ce 和加载器下载到 `build/runtime-cache/`，按 `tools/web_runtime.lock` 逐项核对 SHA-256。上游文件变更时，先核对来源、版本和许可，再更新清单。升级时同步检查 Python ABI、pygbag 模板和 `tools/web_runtime.py` 的加载逻辑。
+
+本地 HTTP 服务器使用 `build/web/`。单独生成的 `web.zip` 供 itch.io 使用，依赖其对 `main.data` 的 gzip 识别。两个版本均从游戏自身目录加载运行时。冒烟测试会阻止外部请求，检查重复下载、临时存档重载、音乐播放、静音和恢复。
+
+CI 每次推送都会跑这两步并保留 `web.zip`。发布到 itch.io 需手动触发 `Deploy web build to itch.io` 工作流。
 
 ### 试玩
 

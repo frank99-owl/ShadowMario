@@ -3,10 +3,7 @@ name: CI
 on:
   push:
   pull_request:
-  # Weekly, so main is re-checked even when nobody pushes. An unpinned linter
-  # left main failing from August to October 2026 with nothing to show it, and
-  # the browser runtime is fetched from pygame-web's CDN at play time, so it
-  # can change without any change here.
+  # Weekly fresh builds also detect unavailable or changed runtime files.
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
