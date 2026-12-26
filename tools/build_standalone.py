@@ -1,6 +1,8 @@
 """Package a direct-play site from an existing web.zip, without changing itch.io."""
 
 import argparse
+import base64
+import tarfile
 import gzip
 import hashlib
 import io
@@ -14,7 +16,7 @@ from zipfile import ZIP_STORED, ZipFile
 import brotli
 import lz4.block
 
-from web_runtime import ROOT, entries, replace_once
+from web_runtime import CACHE, ROOT, entries, fetch, replace_once
 
 OUT = ROOT / "build" / "standalone"
 PY = "runtime/0.9.3/cpython312/"
@@ -121,7 +123,25 @@ def encode(path, data):
     print(f"{path.name:55} {len(data):>9} -> {len(encoded):>8}")
 
 
-def make_html(html, loader, spec):
+def decoder_files():
+    """Fetch the pinned MIT-licensed decoder at build time, without npm install scripts."""
+    name = "brotli-dec-wasm-2.3.2.tgz"
+    url = "https://registry.npmjs.org/brotli-dec-wasm/-/" + name
+    digest = "5006ea904407e2f44ad6616100de196c39af591b772f764ba66fdd720b5d2ab5"
+    fetch((digest, name, url))
+    with tarfile.open(CACHE / name, "r:gz") as package:
+        decoder = {}
+        for key, filename in (
+            ("js", "brotli_dec_wasm.js"),
+            ("wasm", "brotli_dec_wasm_bg.wasm"),
+        ):
+            blob = package.extractfile("package/pkg/" + filename).read()
+            decoder[key] = base64.b64encode(blob).decode("ascii")
+        license_text = package.extractfile("package/LICENSE-MIT.txt").read()
+    return decoder, url.encode() + b"\n" + license_text
+
+
+def make_html(html, loader, spec, decoder=None):
     # Keep the stock Python site block, but start downloads from our inline
     # module. Make a failed resource retryable before the interpreter starts.
     html = html[html.index('<script src="./runtime/0.9.3/pythons.js"') :]
@@ -145,6 +165,7 @@ def make_html(html, loader, spec):
     )
     # Only this module's fetch binding sees our preloaded files.
     bootstrap = Path(__file__).with_name("standalone.js").read_text()
+    bootstrap = replace_once(bootstrap, "/*DECODER*/", json.dumps(decoder))
     code = (
         "const {fetch, startRuntime} = (() => {\n"
         + bootstrap.replace("/*ASSETS*/", json.dumps(spec))
@@ -213,16 +234,25 @@ def main():
             job.result()
     encode(OUT / "index.html", make_html(html, loader, spec))
     shutil.copyfile(ROOT / "tools/Caddyfile", OUT / "Caddyfile")
-    # itch.io serves files ending in .br with Content-Encoding: br.
+    # Keep transport independent of edge decompression or codec negotiation.
+    decoder, license_text = decoder_files()
     with ZipFile(OUT.parent / "web-fast.zip", "w", ZIP_STORED) as z:
         direct = {}
         for key, (url, digest, size) in spec.items():
-            direct[key] = [url + ".br", digest, size]
-            z.write(OUT / (url + ".br"), url + ".br")
+            packed = (OUT / (url + ".br")).read_bytes()
+            direct[key] = [
+                url + ".bin",
+                digest,
+                size,
+                len(packed),
+                hashlib.sha256(packed).hexdigest(),
+            ]
+            z.writestr(url + ".bin", packed)
         for name in files:
             if name not in spec:
                 z.write(OUT / name, name)
-        z.writestr("index.html", make_html(html, loader, direct))
+        z.writestr("runtime/licenses/BROTLI-DEC-WASM.txt", license_text)
+        z.writestr("index.html", make_html(html, loader, direct, decoder))
 
 
 if __name__ == "__main__":

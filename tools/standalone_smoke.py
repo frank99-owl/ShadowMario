@@ -43,7 +43,7 @@ class Server(SimpleHTTPRequestHandler):
         attempt = self.server.counts[path.name]
         fault = (
             self.server.fault
-            if path.name.removesuffix(".br") == "shadowmario.apk"
+            if path.name.removesuffix(".bin") == "shadowmario.apk"
             else None
         )
         if fault == "missing" and attempt == 1:
@@ -66,7 +66,7 @@ class Server(SimpleHTTPRequestHandler):
         )
         raw = Path(str(path) + ".br").read_bytes() if br else path.read_bytes()
         self.send_response(200)
-        if br or path.suffix == ".br":
+        if br:
             self.send_header("Content-Encoding", "br")
         self.send_header("Content-Type", self.guess_type(str(path)))
         self.send_header("Content-Length", str(len(raw)))
@@ -119,7 +119,7 @@ def boot(browser, server, fault, args):
         counts = server.counts.copy()
         expected = 4 if fault == "exhausted" else 2 if fault else 1
         assert (
-            counts.pop("shadowmario.apk.br" if args.itch else "shadowmario.apk")
+            counts.pop("shadowmario.apk.bin" if args.itch else "shadowmario.apk")
             == expected
         )
         assert max(counts.values()) == 1, counts
@@ -159,7 +159,7 @@ def main():
     parser.add_argument(
         "--itch",
         action="store_true",
-        help="Simulate itch.io Brotli headers on web-fast.zip",
+        help="Serve the itch.io web-fast.zip as regular static files",
     )
     args = parser.parse_args()
     if args.cpu < 1:

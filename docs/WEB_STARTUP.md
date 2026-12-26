@@ -58,9 +58,16 @@ or rewrite asset failures to the HTML entry page.
 
 ## Existing itch.io audience
 
-`build/web-fast.zip` uses explicit .br URLs for itch.io's decompression
-convention. Its local smoke test simulates these headers. After publishing,
-verify the live embed, compressed asset responses, audio and saved settings.
+`build/web-fast.zip` ships Brotli data as ordinary `.bin` files. The itch.io
+page embeds a pinned brotli-dec-wasm decoder. The builder checks its archive
+digest and includes its MIT license. The browser checks the length and SHA-256
+of each file before and after decompression. The standalone site continues
+to use HTTP compression.
+
+After publishing, start with fresh browser profiles. Check the actual bytes
+transferred for the embed HTML and all seven binary responses, including
+retries. Compare them with the previous release. Verify menu music, mute,
+level sounds and saved settings. Record failures separately from timings.
 The outer page, embedding and upstream network add time beyond this test.
 A separate host gets separate browser storage. Existing itch.io saves cannot
 be assumed to follow users to that host. Keep the existing entry point until

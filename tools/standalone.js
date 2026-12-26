@@ -5,7 +5,37 @@ const assets = new Map(Object.entries(/*ASSETS*/).map(([name, entry]) =>
 const pending = new Map();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function download([path, digest, size]) {
+// itch.io may serve decoded .br responses. Only that target carries a
+// local decoder and transports packed bytes as ordinary binary assets.
+const decoder = /*DECODER*/;
+let decoderReady;
+async function unpack(bytes) {
+    if (!decoderReady) {
+        decoderReady = (async () => {
+            const binary = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+            const source = URL.createObjectURL(new Blob([binary(decoder.js)], {type: "text/javascript"}));
+            try {
+                const api = await import(source);
+                await api.default({module_or_path: binary(decoder.wasm)});
+                return api.decompress;
+            } finally {
+                URL.revokeObjectURL(source);
+            }
+        })().catch(error => {
+            decoderReady = undefined;
+            throw error;
+        });
+    }
+    return (await decoderReady)(bytes);
+}
+
+async function verify(bytes, digest) {
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    if (Array.from(hash, x => x.toString(16).padStart(2, "0")).join("") !== digest)
+        throw Error("Unexpected file content");
+}
+
+async function download([path, digest, size, packedSize, packedHash]) {
     for (let attempt = 0; attempt < 3; attempt++) {
         const cancel = new AbortController();
         let timer;
@@ -33,7 +63,7 @@ async function download([path, digest, size]) {
                 throw Error("HTTP " + reply.status);
             }
             const reader = reply.body.getReader();
-            const bytes = new Uint8Array(size);
+            const bytes = new Uint8Array(packedSize ?? size);
             let offset = 0;
             watch();
             while (true) {
@@ -44,11 +74,12 @@ async function download([path, digest, size]) {
                 watch();
             }
             clearTimeout(timer);
-            if (offset !== size) throw Error("Incomplete file");
-            const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-            if (Array.from(hash, x => x.toString(16).padStart(2, "0")).join("") !== digest)
-                throw Error("Unexpected file content");
-            return bytes;
+            if (offset !== bytes.length) throw Error("Incomplete file");
+            if (packedHash) await verify(bytes, packedHash);
+            const decoded = packedHash ? await unpack(bytes) : bytes;
+            if (decoded.length !== size) throw Error("Wrong decoded length");
+            await verify(decoded, digest);
+            return decoded;
         } catch (error) {
             clearTimeout(timer);
             cancel.abort();
