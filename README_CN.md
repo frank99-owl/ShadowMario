@@ -23,7 +23,7 @@ Shadow Mario 是一个基于 Python + Pygame 的 2D 平台游戏项目。
 - 第 1-3 关跳跃更宽容：跳跃缓冲、土狼时间、可变跳跃高度（轻点小跳，按住满跳）
 - 打击反馈：命中停顿、挤压拉伸、受伤闪红
 - 第 1 关在关卡内教操作，提示会根据玩家的动作出现和消失
-- 任何帧率下都固定每秒 60 tick；每次尝试都能保存并精确回放
+- 游戏逻辑按 60 Hz 固定步长运行，回放保存每次尝试的输入和随机种子
 - 运行时配置（`res/runtime_config.json`）：界面颜色与尺寸
 - 存档支持关卡解锁、最高分、最佳时间、金币、成就与音量设置；桌面版存在系统的用户数据目录，浏览器版存在 `localStorage`
 
@@ -32,13 +32,13 @@ Shadow Mario 是一个基于 Python + Pygame 的 2D 平台游戏项目。
 - 第 1 关：教学风格的单人关卡
 - 第 2 关：单层移动平台关卡
 - 第 3 关：双层平台 + Boss 战关卡
-- 第 4 关：双人竞速，按得分判定胜负
+- 第 4 关为双人竞速。到旗杆时得分高的一方获胜，出局、坠落或落后到移出镜头都可能提前结束比赛。
 - 终点旗：角色在水平方向与旗杆齐平或越过旗杆即算到达，空中、地面都算（第 3 关还需先击败 Boss）
 - 终点规则：在关卡数据中，终点旗帜右侧不再生成实体
 
 ## 环境要求
 
-- Python 3.11+
+- Python 3.11–3.13（CI 用 3.11 和 3.13 测试桌面版，用 3.12 构建 Web 版）
 - pip
 - 可用的桌面图形环境（Pygame/SDL）
 
@@ -65,8 +65,8 @@ python3 main.py
 - `Enter` / `Space`：确认
 - `1` / `2` / `3` / `4`：菜单快速进关
 - `Esc`：返回/暂停/退出（视场景而定）
-- `F12`：截图到 `screenshots/`
-- `F9`（关卡内）：把本次尝试的输入存到 `replays/`（见下方“试玩”）
+- 从暂停菜单进入设置后按 `Esc`，可以回到原来暂停的那一局。
+- 桌面版在关卡内按 `F12` 保存截图到 `screenshots/`，按 `F9` 保存当前回放到 `replays/`。
 
 ### 第 1-3 关（单人）
 
@@ -123,7 +123,7 @@ ShadowMarioPython/
 pip install -r requirements-dev.txt
 ```
 
-所有依赖都在 `requirements*.txt` 里锁定到确切版本，CI 和新检出的代码装到的是同一套。Dependabot 每月提 PR 升级，CI 测过才能合并；CI 还会每周一在 `main` 上定时跑一次，即使一个月没人推代码，出了问题也能看到。
+直接依赖的版本锁定在 `requirements*.txt` 中。Dependabot 每月提 PR 升级，CI 每周一也会在 `main` 上定时运行。
 
 执行统一检查：
 
@@ -133,7 +133,9 @@ make check
 
 ### 固定步长与回放
 
-关卡固定以每秒 60 tick 运行，与显示帧率无关；所有随机数来自每关的种子，所以同一段录制输入总能回放出同样的结果。`tests/replays/level1-4.json` 是参考通关录像，CI 会在 30/60/144fps 下回放。若有意改动了关卡玩法，用下面的命令重新生成，并在提交说明里写明原因：
+游戏逻辑以 1/60 秒为一步，卡顿后每个画面最多补算 5 步。CI 在 30、60、144 fps 下验证 `tests/replays/` 里的四关参考回放。第 4 关另在 24、30、60、144 fps 下验证实际场景，静止的 P2 会在 P1 到达终点前移出镜头，所以比赛会比只运行关卡逻辑时更早结束。
+
+如果有意改动关卡玩法，请重新生成参考回放，并在提交说明里写明原因。
 
 ```bash
 python tools/make_replays.py
@@ -141,13 +143,25 @@ python tools/make_replays.py
 
 ### Web 构建
 
+使用 mise 和 uv 时，桌面环境用 `.venv`（3.13），Web 工具用独立的 `.venv-web`（3.12）。
+执行 `mise run check` 检查桌面版，执行 `mise run check-311` 复测 CI 支持的最低版本。
+
+```bash
+mise run web-setup
+.venv-web/bin/python -m playwright install chromium-headless-shell
+mise run web-build
+mise run web-smoke
+```
+
+不使用 mise 时，请在已安装 `requirements.txt` 的独立 Python 3.12 环境中运行以下命令。
+
 ```bash
 pip install -r requirements-web.txt && python -m playwright install chromium-headless-shell
 tools/build_web.sh          # 从干净副本构建 build/web/ 与 build/web.zip
 python tools/web_smoke.py   # 在无头 Chromium 中启动 build/web 和发给 itch 的 zip，出现 Python 报错即失败
 ```
 
-CI 每次推送都会跑这两步并保留 `web.zip`。发布到 itch.io 需手动触发 `Deploy web build to itch.io` 工作流。
+冒烟测试需要联网从 pygame-web CDN 下载浏览器运行时。CI 每次推送都会跑这两步并保留 `web.zip`。发布到 itch.io 需手动触发 `Deploy web build to itch.io` 工作流。
 
 ### 试玩
 
@@ -165,7 +179,8 @@ python tools/replay.py replays/<file>.json  # 重看用 F9 保存的尝试
 - 无法初始化图形窗口：确认本机图形环境可用。
 - 没有声音：检查系统音频设备、游戏内静音和音量配置。
 - 存档位置：macOS `~/Library/Application Support/ShadowMario/save.json`，Windows `%APPDATA%\ShadowMario\save.json`，Linux `~/.local/share/shadow-mario/save.json`；设置 `SHADOW_MARIO_DATA_DIR` 可改到别的目录。浏览器版在 `localStorage`（键名 `shadowmario/save.json`）。2026 年 10 月之前放在项目目录里的 `save.json` 会在首次运行时复制过去，原文件保留。
-- 存档损坏：游戏会把读不了的存档改名为 `save.json.corrupt` 后从头开始，不会覆盖它；想重置就删掉存档。
+- 存档损坏时，游戏会把原件备份为 `save.json.corrupt`，后续备份依次加上 `.1` 等后缀，并尽可能保留可用字段。
+- 存档无法安全读取或备份时，新进度只保留到本次游戏结束。浏览器禁用存储或空间不足时，新进度只在当前页面有效。
 
 ## 其他文档
 

@@ -1,0 +1,30 @@
+[tools]
+python = ["3.13", "3.12"]
+
+[env]
+_.python.venv = ".venv"
+
+[tasks.check]
+description = "Run desktop checks with the project virtual environment"
+run = "make check PYTHON=.venv/bin/python"
+
+[tasks.check-311]
+description = "Test the oldest CI interpreter in an isolated uv environment"
+run = "uv run --no-project --isolated --python 3.11 --with-requirements requirements.txt --with-requirements requirements-dev.txt make check PYTHON=python"
+
+[tasks.web-setup]
+description = "Prepare the Python 3.12 web environment without replacing the desktop environment"
+run = """
+set -e
+if [ ! -e .venv-web ]; then uv venv --python 3.12 .venv-web; fi
+.venv-web/bin/python -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'
+uv pip install --python .venv-web/bin/python -r requirements.txt -r requirements-web.txt
+"""
+
+[tasks.web-build]
+description = "Regenerate the web bundle in build/ with Python 3.12"
+run = 'PYTHON="$PWD/.venv-web/bin/python" tools/build_web.sh'
+
+[tasks.web-smoke]
+description = "Check both built bundles in Chromium using the public pygame-web runtime"
+run = ".venv-web/bin/python tools/web_smoke.py"

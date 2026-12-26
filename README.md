@@ -23,7 +23,7 @@ The project includes four playable levels, a scene-based UI flow, audio/save sys
 - Forgiving jump in levels 1-3: jump buffer, coyote time, and a variable height (tap for a hop, hold for the full jump)
 - Impact feedback: hit-stop, squash and stretch, hurt flash
 - Level 1 teaches the controls in-level, with hints that react to what the player does
-- Runs at a fixed 60 ticks per second at any frame rate; every attempt can be saved and replayed exactly
+- Fixed 60 Hz simulation with recorded input and a per-attempt seed for reproducible replays
 - Scene-based architecture: menu, loading, gameplay, pause, settings, game-over
 - Runtime configuration (`res/runtime_config.json`) for UI colors and sizes
 - Save system for unlock state, highscores, best times, coins, achievements, and audio settings, kept in the user's data folder on desktop and in `localStorage` in the browser
@@ -33,13 +33,13 @@ The project includes four playable levels, a scene-based UI flow, audio/save sys
 - Level 1: tutorial-style single-player stage
 - Level 2: single-layer moving-platform stage
 - Level 3: dual-layer platform stage with boss combat
-- Level 4: two-player race with score-based winner resolution
+- Level 4 is a two-player race. At the flag the higher score wins. A knockout, fall or lagging too far behind can end the race earlier.
 - End flag: reached once the player is level with or past its pole, in the air or on the ground (level 3 also needs the boss defeated)
 - End-flag rule: no entities are spawned to the right of the end flag in stage data
 
 ## Requirements
 
-- Python 3.11+
+- Python 3.11–3.13 (CI tests the desktop game on 3.11 and 3.13, and builds the web version on 3.12)
 - pip
 - A desktop environment (or SDL-compatible runtime for Pygame)
 
@@ -66,8 +66,8 @@ Alternative launcher:
 - `Enter` / `Space`: confirm
 - `1` / `2` / `3` / `4`: quick start level from menu
 - `Esc`: back/pause/quit depending on current scene
-- `F12`: save screenshot to `screenshots/`
-- `F9` (in a level): save this attempt's input to `replays/` (see Playtesting)
+- Open Settings from the pause menu and press `Esc` to return to the same paused attempt.
+- During a desktop level, press `F12` for a screenshot in `screenshots/` or `F9` to save the current replay in `replays/`.
 
 ### Levels 1-3 (Single Player)
 
@@ -129,8 +129,7 @@ Install development dependencies:
 pip install -r requirements-dev.txt
 ```
 
-Every dependency is pinned to an exact version in `requirements*.txt`, so CI
-and a fresh checkout install the same thing. Dependabot opens a monthly PR to
+Direct dependencies are pinned in `requirements*.txt`. Dependabot opens a monthly PR to
 bump them, which CI tests before it can land, and CI also runs every Monday on
 `main` so a breakage shows up even in a month with no pushes.
 
@@ -150,11 +149,12 @@ make compile
 
 ### Simulation, replays and frame rate
 
-The level runs at a fixed 60 ticks per second whatever the display frame rate
-(`shadow_mario/simulation.py`), and every random choice comes from a per-level
-seed, so a recorded input sequence always replays to the same result.
-`tests/replays/level1-4.json` are reference runs that CI plays back at 30, 60
-and 144 fps. If you change how a level plays on purpose, regenerate them and
+The simulation advances in 1/60 second steps, capped at five ticks per rendered
+frame after a stall. CI checks all four level replays in `tests/replays/` at
+30, 60 and 144 fps. A separate scene test runs the level 4 replay at 24, 30,
+60 and 144 fps. The stationary second player leaves the camera before the first
+player reaches the flag, so the scene ends earlier than the level-only replay.
+If you intentionally change how a level plays, regenerate the reference runs and
 say why in the commit:
 
 ```bash
@@ -163,12 +163,27 @@ python tools/make_replays.py
 
 ### Web build
 
+To match CI with mise and uv, keep the desktop environment in `.venv` (3.13)
+and the browser tools in `.venv-web` (3.12). Run `mise run check` for desktop
+and `mise run check-311` for the oldest supported interpreter.
+
+```bash
+mise run web-setup
+.venv-web/bin/python -m playwright install chromium-headless-shell
+mise run web-build
+mise run web-smoke
+```
+
+Without mise, run the following in a separate Python 3.12 environment
+with `requirements.txt` installed.
+
 ```bash
 pip install -r requirements-web.txt && python -m playwright install chromium-headless-shell
 tools/build_web.sh          # build/web/ and build/web.zip, from a clean copy of the game
 python tools/web_smoke.py   # boots build/web and the itch.io zip in headless Chromium
 ```
 
+The smoke test downloads the browser runtime from the pygame-web CDN.
 CI runs both on every push and keeps `web.zip` as an artifact. Publishing to
 itch.io is the manual `Deploy web build to itch.io` workflow.
 
@@ -196,8 +211,8 @@ and [docs/ASSETS.md](docs/ASSETS.md) where each asset came from.
 - Where is my save?
   - macOS `~/Library/Application Support/ShadowMario/save.json`, Windows `%APPDATA%\ShadowMario\save.json`, Linux `~/.local/share/shadow-mario/save.json`; set `SHADOW_MARIO_DATA_DIR` to use another folder. In the browser it is in `localStorage` (key `shadowmario/save.json`).
   - A `save.json` from before October 2026 (in the project folder) is copied there on first run and left in place.
-- Corrupted save:
-  - The game moves an unreadable save aside as `save.json.corrupt` and starts fresh; nothing is overwritten. Delete the save to reset.
+- Damaged saves are backed up as `save.json.corrupt`, then `save.json.corrupt.1` and so on. The game keeps valid fields when possible.
+- If the game cannot read or back up a save safely, changes last only for the session. Blocked or full browser storage also limits progress to the current page.
 
 ## Documentation
 
