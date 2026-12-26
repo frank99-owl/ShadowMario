@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from shadow_mario import storage
+from shadow_mario import save, storage
 from shadow_mario.save import SAVE_NAME, SaveManager, default_data
 from shadow_mario.storage import BrowserStore, FileStore, default_store, user_data_dir
 
@@ -74,6 +74,8 @@ def test_browser_default_is_local_storage(monkeypatch):
 def test_tests_never_touch_the_real_save():
     # conftest points the data dir at a temp folder for the whole session.
     assert Path(os.environ["SHADOW_MARIO_DATA_DIR"]) != user_data_dir({}, sys.platform)
+    assert save.LEGACY_SAVE_PATH is None
+    assert os.environ["SHADOW_MARIO_TELEMETRY"] == "0"
 
 
 # ---- atomic file writes ----
@@ -108,6 +110,35 @@ def test_save_manager_reports_a_failed_write_without_crashing(tmp_path, monkeypa
     manager.add_coins(5)  # must not raise
     assert "could not write save.json" in capsys.readouterr().err
     assert json.loads((tmp_path / SAVE_NAME).read_text())["total_coins"] == 5
+
+
+def test_read_error_cannot_trigger_migration_or_overwrite(tmp_path, monkeypatch):
+    original = tmp_path / SAVE_NAME
+    original.write_text('{"total_coins": 76}')
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text('{"total_coins": 9}')
+    with monkeypatch.context() as patch:
+        def locked(path):
+            raise PermissionError("locked")
+
+        patch.setattr(Path, "read_bytes", locked)
+        manager = SaveManager(FileStore(tmp_path), legacy_path=legacy)
+    manager.add_coins(2)
+    assert manager.get_total_coins() == 2
+    assert json.loads(original.read_text())["total_coins"] == 76
+
+
+def test_failed_backup_protects_the_only_copy(tmp_path, monkeypatch):
+    original = tmp_path / SAVE_NAME
+    original.write_bytes(b'{"note":"\xff"}')
+    with monkeypatch.context() as patch:
+        def locked(*args):
+            raise PermissionError("locked")
+
+        patch.setattr(storage.os, "replace", locked)
+        manager = SaveManager(FileStore(tmp_path))
+    manager.add_coins(2)
+    assert original.read_bytes() == b'{"note":"\xff"}'
 
 
 # ---- what survives ----
@@ -147,6 +178,34 @@ def test_blocked_browser_storage_still_works_for_the_page():
     assert SaveManager(store).get_total_coins() == 7
 
 
+@pytest.mark.parametrize("original", ['{"total_coins": 10}', "{broken"])
+def test_full_browser_storage_keeps_progress_in_memory_and_old_data_intact(original):
+    class FullStorage(FakeLocalStorage):
+        def setItem(self, key, value):  # noqa: N802
+            raise RuntimeError("QuotaExceededError")
+
+    local = FullStorage()
+    local.items["shadowmario/save.json"] = original
+    store = BrowserStore(local)
+    manager = SaveManager(store)
+    initial = manager.get_total_coins()
+    manager.add_coins(5)
+    assert SaveManager(store).get_total_coins() == initial + 5
+    assert local.items == {"shadowmario/save.json": original}
+
+
+def test_failed_browser_read_does_not_replace_progress_on_write():
+    class UnreadableStorage(FakeLocalStorage):
+        def getItem(self, key):  # noqa: N802
+            raise RuntimeError("SecurityError")
+
+    local = UnreadableStorage()
+    local.items["shadowmario/save.json"] = '{"total_coins": 24}'
+    manager = SaveManager(BrowserStore(local))
+    manager.add_coins(3)
+    assert local.items["shadowmario/save.json"] == '{"total_coins": 24}'
+
+
 def test_corrupt_save_is_moved_aside_not_overwritten(tmp_path):
     (tmp_path / SAVE_NAME).write_text('{"total_coins": 34', encoding="utf-8")
     manager = SaveManager(FileStore(tmp_path))
@@ -164,11 +223,91 @@ def test_save_of_the_wrong_shape_falls_back_to_defaults(tmp_path, text):
     assert (tmp_path / "save.json.corrupt").read_text() == text
 
 
+def test_partial_corruption_keeps_valid_progress_and_previous_backups(tmp_path):
+    text = json.dumps({
+        "high_scores": {"1": 42, "2": None},
+        "best_times": {"1": float("nan"), "2": 6.25},
+        "unlocked_levels": [True, False, "no"],
+        "total_coins": "17",
+        "achievements": {"first_blood": True, "sky_walker": False, "speed_run": "bad"},
+        "audio_settings": {"master_volume": "bad", "sfx_volume": 0.2, "muted": 1},
+        "extra": {"new": True},
+    })
+    (tmp_path / "save.json.corrupt").write_text("older backup")
+    (tmp_path / SAVE_NAME).write_text(text)
+    manager = SaveManager(FileStore(tmp_path))
+    assert manager.get_high_score(1) == 42 and manager.get_high_score(2) == 0
+    assert manager.get_best_time(1) == 0 and manager.get_best_time(2) == 6.25
+    assert manager.get_unlocked_levels() == [True, False, True, True]
+    assert manager.has_achievement("first_blood") and not manager.has_achievement("speed_run")
+    assert manager.get_audio_settings() == {**default_data()["audio_settings"], "sfx_volume": 0.2}
+    assert manager.unlock_achievement("sky_walker")
+    manager.add_coins(1)
+    reloaded = SaveManager(FileStore(tmp_path))
+    assert reloaded.get_total_coins() == 1 and reloaded.data["extra"] == {"new": True}
+    assert (tmp_path / "save.json.corrupt").read_text() == "older backup"
+    assert (tmp_path / "save.json.corrupt.1").read_text() == text
+
+
+def test_failed_file_repair_does_not_reimport_an_older_save(tmp_path, monkeypatch):
+    original = '{"total_coins": 76, "audio_settings": null}'
+    primary = tmp_path / SAVE_NAME
+    primary.write_text(original)
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text('{"total_coins": 9}')
+    replace = os.replace
+
+    def fail_primary_write(source, target):
+        if target == primary:
+            raise OSError("disk full")
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.os, "replace", fail_primary_write)
+        for _ in range(2):
+            manager = SaveManager(FileStore(tmp_path), legacy_path=legacy)
+            assert manager.get_total_coins() == 76
+            assert primary.read_text() == original
+    assert SaveManager(FileStore(tmp_path), legacy_path=legacy).get_total_coins() == 76
+    assert json.loads(primary.read_text())["audio_settings"] == default_data()["audio_settings"]
+    assert [file.read_text() for file in tmp_path.glob("save.json.corrupt*")] == [original]
+
+
+def test_browser_quota_fits_backup_but_not_repaired_save():
+    original = '{"total_coins": 76, "audio_settings": null}'
+    key = "shadowmario/save.json"
+
+    class LimitedStorage(FakeLocalStorage):
+        def setItem(self, name, value):  # noqa: N802
+            if len(value) > len(original):
+                raise RuntimeError("QuotaExceededError")
+            super().setItem(name, value)
+
+    local = LimitedStorage()
+    local.items[key] = original
+    local.items[key + ".corrupt"] = "older backup"
+    for _ in range(2):
+        manager = SaveManager(BrowserStore(local))
+        assert manager.get_total_coins() == 76
+    assert local.items == {key: original, key + ".corrupt": "older backup", key + ".corrupt.1": original}
+
+
 def test_corrupt_browser_save_is_kept_under_another_key():
     local = FakeLocalStorage()
     local.items["shadowmario/save.json"] = "{oops"
     SaveManager(BrowserStore(local))
     assert local.items == {"shadowmario/save.json.corrupt": "{oops"}
+
+
+def test_browser_never_replaces_an_original_it_cannot_copy_verbatim():
+    local = FakeLocalStorage()
+    local.items["shadowmario/save.json"] = "{café"
+    for _ in range(2):
+        store = BrowserStore(local)
+        manager = SaveManager(store)
+        manager.add_coins(9)
+        assert SaveManager(store).get_total_coins() == 9
+    assert local.items == {"shadowmario/save.json": "{café"}
 
 
 def test_legacy_save_beside_the_code_is_adopted_once(tmp_path):

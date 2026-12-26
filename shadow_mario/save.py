@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,20 @@ def default_data() -> dict[str, Any]:
     return copy.deepcopy(_DEFAULT_DATA)
 
 
+def _valid_entry(section: str, key: str, value: Any) -> bool:
+    if section == "achievements":
+        return isinstance(value, bool)
+    if key not in _DEFAULT_DATA[section]:
+        return True  # Keep extensions from other versions of the game.
+    if section == "high_scores":
+        return type(value) is int and value >= 0
+    if section == "best_times":
+        return type(value) in (int, float) and 0 <= value < math.inf
+    if section == "audio_settings" and key != "muted":
+        return type(value) in (int, float) and 0 <= value <= 1
+    return isinstance(value, type(_DEFAULT_DATA[section][key]))
+
+
 class SaveManager:
     """Manages game save data.
 
@@ -57,11 +72,21 @@ class SaveManager:
     def __init__(self, store: Store, legacy_path: Path | None = None) -> None:
         self.store = store
         self.data: dict[str, Any] = default_data()
+        self._can_save = True
         self._load(legacy_path)
 
     def _load(self, legacy_path: Path | None) -> None:
         """Load the save; adopt a pre-October-2026 save.json from beside the code once."""
-        text = self.store.read(SAVE_NAME)
+        try:
+            text = self.store.read(SAVE_NAME)
+        except UnicodeDecodeError:
+            self._quarantine()
+            return
+        except OSError:
+            # A locked or temporarily unavailable save is not an empty slot.
+            self._can_save = False
+            print("[save] could not read save.json, using memory only", file=sys.stderr)
+            return
         migrating = False
         if text is None and legacy_path is not None:
             try:
@@ -75,33 +100,63 @@ class SaveManager:
             loaded = json.loads(text)
             if not isinstance(loaded, dict):
                 raise ValueError("save is not a JSON object")
-            self._merge_data(loaded)
-        except (ValueError, TypeError, AttributeError):
-            # Start from defaults, but move the unreadable save aside first: the
-            # next save() would otherwise overwrite the only copy of it.
-            self.data = default_data()
+        except (ValueError, RecursionError):
             if not migrating:
-                self.store.quarantine(SAVE_NAME)
+                self._quarantine()
             return
-        if migrating:
+        repaired = self._merge_data(loaded)
+        if repaired and not migrating:
+            # Leave recoverable progress at the primary location until the
+            # repaired save can replace it, even if only the backup fits.
+            self._quarantine(keep_original=True)
+        if migrating or repaired:
             self.save()
 
-    def _merge_data(self, loaded: dict) -> None:
-        """Merge loaded data into current data structure."""
+    def _quarantine(self, *, keep_original: bool = False) -> None:
+        try:
+            self.store.quarantine(SAVE_NAME, keep_original=keep_original)
+        except OSError:
+            self._can_save = False
+            print("[save] could not back up save.json, using memory only", file=sys.stderr)
+
+    def _merge_data(self, loaded: dict) -> bool:
+        """Retain valid progress, supplying missing defaults from older saves.
+
+        Return whether any invalid field had to be discarded.
+        """
+        repaired = False
         for key, value in loaded.items():
-            if key in self.data and isinstance(value, dict) and isinstance(self.data[key], dict):
-                self.data[key].update(value)
+            default = self.data.get(key)
+            if isinstance(default, dict):
+                if not isinstance(value, dict):
+                    repaired = True
+                    continue
+                for name, entry in value.items():
+                    if _valid_entry(key, name, entry):
+                        default[name] = entry
+                    else:
+                        repaired = True
+            elif key == "unlocked_levels":
+                if not isinstance(value, list):
+                    repaired = True
+                    continue
+                for index, unlocked in enumerate(value):
+                    if index >= len(default):
+                        default.append(False)
+                    if isinstance(unlocked, bool):
+                        default[index] = unlocked
+                    else:
+                        repaired = True
+            elif key == "total_coins" and (type(value) is not int or value < 0):
+                repaired = True
             else:
                 self.data[key] = value
-        # Upgrade old saves to include level 4 keys and unlock status.
-        for level_key in ("1", "2", "3", "4"):
-            self.data["high_scores"].setdefault(level_key, 0)
-            self.data["best_times"].setdefault(level_key, 0)
-        while len(self.data["unlocked_levels"]) < 4:
-            self.data["unlocked_levels"].append(True)
+        return repaired
 
     def save(self) -> None:
         """Write the save. A failure is reported and the previous save stays intact."""
+        if not self._can_save:
+            return
         # ASCII-only JSON: pygbag's bridge stores a string's UTF-8 bytes as
         # Latin-1 characters in localStorage, so non-ASCII text would not come
         # back as written. \u escapes survive.
@@ -202,7 +257,7 @@ class SaveManager:
 
     def unlock_achievement(self, achievement_id: str) -> bool:
         """Unlock achievement, returns whether it was the first time."""
-        if achievement_id not in self.data["achievements"]:
+        if not self.has_achievement(achievement_id):
             self.data["achievements"][achievement_id] = True
             self.save()
             return True
