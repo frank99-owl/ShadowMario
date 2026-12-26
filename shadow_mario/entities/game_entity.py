@@ -1,7 +1,14 @@
 """Game entity base class."""
 
+from functools import lru_cache
+
 import pygame
 
+
+@lru_cache(maxsize=32)
+def load_sprite(image_path: str) -> pygame.Surface:
+    """Share decoded sprites. Copy a surface before applying a per-entity tint."""
+    return pygame.image.load(image_path).convert_alpha()
 
 
 class GameEntity:
@@ -10,7 +17,7 @@ class GameEntity:
     def __init__(self, x: float, y: float, image_path: str) -> None:
         self._x = x
         self._y = y
-        self.image = pygame.image.load(image_path).convert_alpha()
+        self.image = load_sprite(image_path)
         self.active = True
 
     def draw(self, screen: pygame.Surface, offset: tuple[float, float] = (0, 0)) -> None:

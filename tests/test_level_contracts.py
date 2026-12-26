@@ -1,8 +1,13 @@
 """Tests for Level public APIs and behavior regressions."""
 
 from pathlib import Path
+from unittest.mock import patch
+
+import pygame
 
 from shadow_mario.config import GameConfig
+from shadow_mario.entities.coin import Coin
+from shadow_mario.entities.player import Player
 from shadow_mario.level import Level
 
 
@@ -69,3 +74,25 @@ def test_race_winner_flow(tmp_path):
     level2.force_race_winner(2)
     assert level2.race_winner == 2
     assert level2.is_win is True
+
+
+def test_player_two_tint_does_not_change_sprites_shared_across_attempts():
+    config = GameConfig()
+    opponent = Player(0, 0, config, is_player2=True)
+    player = Player(0, 0, config)
+    for direction in ("left", "right"):
+        original = pygame.image.load(getattr(config, f"player_image_{direction}"))
+        pixels = pygame.image.tobytes(original, "RGBA")
+        assert pygame.image.tobytes(getattr(player, f"image_{direction}"), "RGBA") == pixels
+        assert pygame.image.tobytes(getattr(opponent, f"image_{direction}"), "RGBA") != pixels
+
+
+def test_only_fully_offscreen_coins_skip_scaling():
+    coin = Coin(1000, 16, GameConfig())
+    screen = pygame.Surface((32, 32), pygame.SRCALPHA)
+    with patch("pygame.transform.scale", wraps=pygame.transform.scale) as scale:
+        coin.draw(screen)
+        scale.assert_not_called()
+        coin.draw(screen, offset=(-1002, 0))  # centre off-screen, edge still visible
+        scale.assert_called_once()
+    assert screen.get_bounding_rect().width > 0

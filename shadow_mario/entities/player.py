@@ -1,7 +1,7 @@
 import pygame
 
 from shadow_mario.config import GameConfig
-from .game_entity import GameEntity
+from .game_entity import GameEntity, load_sprite
 
 
 class Player(GameEntity):
@@ -41,17 +41,13 @@ class Player(GameEntity):
         self.legacy_movement = legacy_movement
         self.enable_horizontal_move = False
         
-        # Color tint for player 2
-        img_left = pygame.image.load(config.player_image_left).convert_alpha()
-        img_right = pygame.image.load(config.player_image_right).convert_alpha()
-        
+        self.image_left = load_sprite(config.player_image_left)
+        self.image_right = self.image
         if is_player2:
-            # Tint player 2 red
-            img_left.fill((255, 100, 100, 255), special_flags=pygame.BLEND_RGBA_MULT)
-            img_right.fill((255, 100, 100, 255), special_flags=pygame.BLEND_RGBA_MULT)
-            
-        self.image_left = img_left
-        self.image_right = img_right
+            self.image_left = self.image_left.copy()
+            self.image_right = self.image_right.copy()
+            self.image_left.fill((255, 100, 100, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            self.image_right.fill((255, 100, 100, 255), special_flags=pygame.BLEND_RGBA_MULT)
         
         self.facing_right = True
         self.health = config.player_health

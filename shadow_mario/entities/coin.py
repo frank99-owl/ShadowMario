@@ -65,21 +65,23 @@ class Coin(MoveableEntity):
         if not self.active:
             return
 
+        # The spin only narrows the sprite. Skip scaling fully off-screen coins.
+        center = (int(self.x + offset[0]), int(self.y + offset[1]))
+        orig_rect = self.image.get_rect(center=center)
+        if not orig_rect.colliderect(screen.get_rect()):
+            return
+
         # Spin animation: scale width to simulate 3D rotation
         spin = math.sin(self._spin_time * 4 + self._spin_phase)
         scale_x = 0.6 + 0.4 * abs(spin)  # Scale between 0.6 and 1.0
 
         # Scale the image
-        orig_rect = self.image.get_rect()
         new_width = int(orig_rect.width * scale_x)
         if new_width < 1:
             new_width = 1
         scaled = pygame.transform.scale(self.image, (new_width, orig_rect.height))
 
-        # Position centered with offset
-        draw_x = int(self.x + offset[0])
-        draw_y = int(self.y + offset[1])
-        rect = scaled.get_rect(center=(draw_x, draw_y))
+        rect = scaled.get_rect(center=center)
         screen.blit(scaled, rect)
 
         # Shine effect when facing camera (spin near 1)
