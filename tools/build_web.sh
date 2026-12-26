@@ -19,7 +19,9 @@ cp "$ROOT/main.py" "$STAGE/"
 cp -R "$ROOT/shadow_mario" "$ROOT/res" "$STAGE/"
 find "$STAGE" -name __pycache__ -type d -prune -exec rm -rf {} +
 
-"$PYTHON" -m pygbag --build --archive --ume_block 0 --disable-sound-format-error "$STAGE"
+# On Linux pygbag rewrites .wav paths to .ogg even when ffmpeg is absent
+# and the archive still contains WAV files. Keep the original audio on all hosts.
+"$PYTHON" -m pygbag --build --archive --ume_block 0 --no_opt --disable-sound-format-error "$STAGE"
 
 mv "$STAGE/build/web" "$ROOT/build/web"
 mv "$STAGE/build/web.zip" "$ROOT/build/web.zip"

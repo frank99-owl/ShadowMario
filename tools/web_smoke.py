@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import io
 import json
 import sys
 import tempfile
@@ -69,6 +70,16 @@ def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
 def unpack_as_itch(archive: Path, target: Path) -> None:
     """Unpack the itch.io zip and make its page take the itch.io (.apk) branch."""
     with zipfile.ZipFile(archive) as zf:
+        # The menu can boot silently when the packer rewrites only the audio
+        # paths. Check the actual nested upload before starting a browser.
+        with zipfile.ZipFile(io.BytesIO(zf.read("shadowmario.apk"))) as apk:
+            sounds = sorted((ROOT / "res" / "sounds").glob("*.wav"))
+            if not sounds:
+                raise RuntimeError("Expected WAV files in res/sounds")
+            for source in [ROOT / "shadow_mario" / "audio.py", *sounds]:
+                name = "assets/" + source.relative_to(ROOT).as_posix()
+                if name not in apk.namelist() or apk.read(name) != source.read_bytes():
+                    raise RuntimeError(f"Audio file missing or changed in web build: {name}")
         zf.extractall(target)
     index = target / "index.html"
     html = index.read_text(encoding="utf-8")
