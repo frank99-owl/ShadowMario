@@ -6,6 +6,14 @@ name: Deploy web build to itch.io
 on:
   workflow_dispatch:
     inputs:
+      bundle:
+        description: "Use fast for Brotli and retry support, or standard for the original loader"
+        type: choice
+        options:
+          - fast
+          - standard
+        required: true
+        default: fast
       channel:
         description: "itch.io channel of the playable HTML upload (check the game's Uploads page)"
         required: true
@@ -67,9 +75,23 @@ jobs:
         if: ${{ !inputs.status_only }}
         run: python tools/web_smoke.py
 
+      - name: Build and verify the compressed itch.io upload
+        if: ${{ !inputs.status_only && inputs.bundle == 'fast' }}
+        run: |
+          python -m pip install -r requirements-standalone.txt
+          python tools/build_standalone.py
+          python tools/standalone_smoke.py --itch --check --mbps 50 --latency 30
+
       - name: Push to itch.io
         if: ${{ !inputs.status_only }}
         env:
           BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
           CHANNEL: ${{ inputs.channel }}
-        run: butler push build/web.zip "${ITCH_GAME}:${CHANNEL}" --userversion "${GITHUB_SHA::7}"
+          BUNDLE: ${{ inputs.bundle }}
+        run: |
+          case "$BUNDLE" in
+            fast) archive=build/web-fast.zip ;;
+            standard) archive=build/web.zip ;;
+            *) exit 1 ;;
+          esac
+          butler push "$archive" "${ITCH_GAME}:${CHANNEL}" --userversion "${GITHUB_SHA::7}-$BUNDLE"

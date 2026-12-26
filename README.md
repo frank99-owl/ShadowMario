@@ -196,8 +196,10 @@ from the game's own directory. The smoke test blocks external requests,
 checks for redundant downloads, reloads a temporary save and verifies
 music, mute and unmute in a disposable browser.
 
-CI runs both on every push and keeps `web.zip` as an artifact. Publishing to
-itch.io is the manual `Deploy web build to itch.io` workflow.
+CI tests both archives and keeps them as artifacts. The manual itch.io workflow
+defaults to `fast` (`web-fast.zip`). Select `standard` (`web.zip`) to restore the
+original loader. See [Browser startup](docs/WEB_STARTUP.md) for compression,
+retry tests and optional standalone hosting.
 
 ### Playtesting
 

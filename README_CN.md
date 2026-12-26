@@ -166,7 +166,7 @@ python tools/web_smoke.py   # 在无头 Chromium 中启动 build/web 和发给 i
 
 本地 HTTP 服务器使用 `build/web/`。单独生成的 `web.zip` 供 itch.io 使用，依赖其对 `main.data` 的 gzip 识别。两个版本均从游戏自身目录加载运行时。冒烟测试会阻止外部请求，检查重复下载、临时存档重载、音乐播放、静音和恢复。
 
-CI 每次推送都会跑这两步并保留 `web.zip`。发布到 itch.io 需手动触发 `Deploy web build to itch.io` 工作流。
+CI 每次推送都会测试并保留两种压缩包。手动触发 itch.io 发布工作流时，默认选择 `fast`（`web-fast.zip`），需要恢复原加载器时选择 `standard`（`web.zip`）。独立托管、预压缩、下载重试和冷启动压测见 [浏览器启动说明](docs/WEB_STARTUP.md)。
 
 ### 试玩
 
